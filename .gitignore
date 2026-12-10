@@ -1,0 +1,17 @@
+# Mirrored upstream artefacts: large (100+ MB) and reproducible with
+# `python3 mirror_sync.py`. Never commit them.
+mirror/
+
+# Runtime state of the service
+logs/
+*.part
+*.incoming
+*.tmp
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# pi's own agent state inside this workspace (installs, sessions, auth)
+.pi/
+.pi-sessions/
