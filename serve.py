@@ -37,6 +37,7 @@ import functools
 import json
 import os
 import posixpath
+import socket
 import sys
 import threading
 import traceback
@@ -74,6 +75,46 @@ def stamp() -> str:
 
 def log(message: str) -> None:
     print(f"{stamp()} {message}", flush=True)
+
+
+def detect_local_ip() -> str | None:
+    """Best effort: the address other machines should use to reach us."""
+    # 1) let the routing table pick the outgoing interface; no packet is sent
+    #    (TEST-NET-1 address, connect() on UDP only resolves the route).
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 9))
+            ip = sock.getsockname()[0]
+        if ip and not ip.startswith(("127.", "0.")):
+            return ip
+    except OSError:
+        pass
+
+    # 2) hostname resolution
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if not ip.startswith(("127.", "0.")):
+            return ip
+    except OSError:
+        pass
+
+    # 3) any non-loopback address the hostname resolves to
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if not ip.startswith(("127.", "0.")):
+                return ip
+    except OSError:
+        pass
+
+    return None
+
+
+WILDCARD_HOSTS = ("", "0.0.0.0", "::", "[::]")
+
+
+def is_wildcard_host(host: str) -> bool:
+    return host.strip() in WILDCARD_HOSTS
 
 
 # --------------------------------------------------------------------- syncing
@@ -271,7 +312,12 @@ class MirrorHandler(SimpleHTTPRequestHandler):
     def base_url(self) -> str:
         if self.public_base:
             return self.public_base
-        host = self.headers.get("Host") or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
+        host = self.headers.get("Host") or ""
+        if is_wildcard_host(host.split(":")[0]):
+            # the client dialled the wildcard address; advertise a usable one
+            host = f"{detect_local_ip() or '127.0.0.1'}:{self.server.server_address[1]}"
+        if not host:
+            host = f"127.0.0.1:{self.server.server_address[1]}"
         return f"http://{host}"
 
     def translate_path(self, path: str) -> str:
@@ -444,14 +490,19 @@ def main() -> int:
         scheduler,
     )
     base = MirrorHandler.public_base or f"http://{args.host}:{server.server_address[1]}"
-    wildcard_bind = args.host in ("", "0.0.0.0", "::")
+    wildcard_bind = is_wildcard_host(args.host)
+    local_ip = None
     if wildcard_bind and not MirrorHandler.public_base:
-        base = f"http://127.0.0.1:{server.server_address[1]}"
+        local_ip = detect_local_ip()
+        base = f"http://{local_ip or '127.0.0.1'}:{server.server_address[1]}"
 
-    log(f"pi offline mirror listening on http://{args.host}:{server.server_address[1]}")
+    log(f"pi offline mirror listening on {args.host}:{server.server_address[1]}")
     log(f"  install with:  curl -fsSL {base}/install.sh | sh")
-    if wildcard_bind:
-        log("  (other machines: use this host's IP; served URLs follow the request Host header)")
+    if wildcard_bind and not MirrorHandler.public_base:
+        if local_ip:
+            log(f"  local only:    curl -fsSL http://127.0.0.1:{server.server_address[1]}/install.sh | sh")
+        else:
+            log("  (no non-loopback address found; replace 127.0.0.1 with this host's IP)")
     if scheduler is None:
         log("  upstream sync: disabled (--no-sync)")
     else:

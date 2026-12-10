@@ -77,7 +77,7 @@ python3 serve.py --host 0.0.0.0 --port 8931
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--host` | `127.0.0.1` | 监听地址；要让其他机器访问用 `0.0.0.0` |
+| `--host` | `127.0.0.1` | 监听地址；要让其他机器访问用 `0.0.0.0`（此时日志会打印探测到的本机 IP） |
 | `--port` | `8931` | 监听端口 |
 | `--public-base` | 自动 | 强制下发给客户端的基地址，例如 `http://mirror.lan:8931` |
 | `--sync-at HH:MM` | `01:00` | 每天定时同步的本地时间 |
@@ -86,13 +86,16 @@ python3 serve.py --host 0.0.0.0 --port 8931
 | `--node-platforms` | 4 个平台 | 定时同步时镜像的 Node.js 平台 |
 | `--keep-releases` | `3` | 定时同步后保留的 pi 版本目录数量 |
 
-启动后会打印可用地址，例如：
+启动后会打印可用地址（绑定 `0.0.0.0` 时会自动探测本机 IP 并填进提示，而不是显示 `0.0.0.0`/`127.0.0.1`），例如：
 
 ```
-pi offline mirror listening on http://0.0.0.0:8931
-  install with:  curl -fsSL http://127.0.0.1:8931/install.sh | sh
+pi offline mirror listening on 0.0.0.0:8931
+  install with:  curl -fsSL http://10.200.44.14:8931/install.sh | sh
+  local only:    curl -fsSL http://127.0.0.1:8931/install.sh | sh
   upstream sync: daily at 01:00 local time
 ```
+
+IP 探测顺序：UDP 路由查询（不发包）→ 主机名解析 → 主机名全部 IPv4 地址；都失败时回落到 `127.0.0.1` 并给出提示。若探测到的地址不对（多网卡 / NAT / 容器），用 `--public-base http://<正确地址>:8931` 固定。
 
 浏览器打开 `http://<server>:8931/` 可以看到安装指引、镜像版本、同步状态。
 
@@ -215,7 +218,7 @@ pi
 | `/nodejs/dist/latest-v22.x/node-v22.24.0-<platform>.tar.xz` | Node.js 二进制 |
 | `/npm/<registry 路径>` | npm tarball，例如 `/npm/@anthropic-ai/sdk/-/sdk-0.129.0.tgz` |
 
-镜像地址会按请求的 `Host` 头动态生成，所以换 IP、换端口、走反向代理都能正常工作；也可以用 `--public-base` 固定。
+镜像地址会按请求的 `Host` 头动态生成，所以换 IP、换端口、走反向代理都能正常工作；客户端若用 `0.0.0.0` 之类地址访问，会替换成探测到的本机 IP。也可以用 `--public-base` 固定。
 
 ---
 
