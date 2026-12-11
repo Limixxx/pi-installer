@@ -189,7 +189,54 @@ pi --version      # 1.9.0
 pi
 ```
 
-### 4. 升级 pi
+### 4. 安装日志
+
+默认安装过程是**有意保持安静**的（上游行为），终端只会看到约十几行：
+
+```
+Installing Pi...
+
+Downloading managed installer release metadata
+Downloading managed installer package.json for Pi 1.9.0
+Downloading managed installer package-lock.json for Pi 1.9.0
+Installing managed Pi dependencies
+
+added 122 packages in 5s
+Verifying managed Pi 1.9.0
+Activating managed Pi 1.9.0
+Managed Pi install complete
+
+Pi was installed successfully.
+```
+
+npm 的逐包明细默认**不会显示**，而且安装成功时会被直接删除：
+
+- 有 TTY：显示转圈动画 + `install complete`，明细写到临时文件，成功即删；
+- 无 TTY（`curl ... | sh`）：用 `--loglevel=error` 跑 npm，只剩 `added N packages` 汇总行；
+- 只有安装**失败**时，才会把完整日志 `cat` 出来。
+
+要看到 / 保留完整日志，用这两个开关：
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `PI_INSTALL_VERBOSE=1` | 实时输出完整 `npm --loglevel=verbose` 日志（保存到 `$TMPDIR/pi-install.<pid>.log` 并打印路径） |
+| `PI_INSTALL_LOG=<path>` | 同上，并把日志保存到指定路径（相对路径按当前目录解析） |
+
+```sh
+# 方式一：直接运行脚本
+curl -fsSLO http://<server>:8931/install.sh
+PI_INSTALL_VERBOSE=1 sh install.sh              # 实时明细
+PI_INSTALL_LOG=./pi-install.log sh install.sh   # 实时明细 + 落盘
+
+# 方式二：管道安装（环境变量要挂到 sh 上）
+curl -fsSL http://<server>:8931/install.sh | PI_INSTALL_LOG=./pi-install.log sh
+```
+
+末尾会打印 `Full install log saved to /abs/path/pi-install.log`，日志约 28 KB，包含 `npm verbose argv ...`、`npm http fetch` 等条目，可直接用于排查（比如哪个包下载/解压失败）。
+
+> 服务端日志（访问记录、每日同步）在服务器上的 `./logs/serve-YYYYMMDD.log`；上面说的是**客户端**安装过程的日志。
+
+### 5. 升级 pi
 
 1. 服务端同步到新版本（每天 01:00 自动，或手动 `python3 mirror_sync.py`）；
 2. 客户端任选其一：
@@ -249,7 +296,8 @@ OFFLINE INSTALL TEST PASSED
 2. `PI_INSTALLER_API_BASE` 默认指向 `$PI_MIRROR_BASE/api/installer/releases`；
 3. `node_dist_base` 指向 `$PI_MIRROR_BASE/nodejs/dist/latest-v22.x`；
 4. `detect_node_install_method()` 强制走 `standalone`（apt / apk / Homebrew 需要联网）。想恢复上游行为：`PI_FORCE_STANDALONE_NODE=0`；
-5. 服务下发的 `package-lock.json` 里 npm 源全部指向镜像。
+5. 服务下发的 `package-lock.json` 里 npm 源全部指向镜像；
+6. 新增两个安装日志开关（见「安装日志」）：`PI_INSTALL_VERBOSE`、`PI_INSTALL_LOG`。上游默认在安装成功时丢弃 npm 明细日志，这两个开关让它可实时看到并落盘。
 
 用 `diff install.sh.orig install.sh` 可以查看全部改动。
 
@@ -271,6 +319,9 @@ OFFLINE INSTALL TEST PASSED
 
 **安装 Node.js 报缺少 xz**
 解压 `.tar.xz` 需要 `xz`（`xz-utils`）；离线环境请在客户端预装。
+
+**安装时几乎没有输出 / 想排查安装失败**
+默认安装日志很安静（npm 明细在成功时被丢弃）。用 `PI_INSTALL_VERBOSE=1 sh install.sh` 看完整明细，或 `PI_INSTALL_LOG=./pi-install.log` 落盘保存，详见上一章「安装日志」。
 
 **同步失败会不会影响使用**
 不会。同步是原子替换，失败时继续用上一版本提供服务，失败原因见 `logs/` 与 `/sync-status`。

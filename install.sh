@@ -14,6 +14,12 @@
 #
 # PI_MIRROR_BASE overrides the mirror URL when this file is run directly from
 # disk instead of being served.
+#
+# Install logging (the default install only prints a summary line):
+#   PI_INSTALL_VERBOSE=1    stream the full `npm --loglevel=verbose` log
+#   PI_INSTALL_LOG=<path>   save that log to <path> (also turns streaming on)
+# e.g.  PI_INSTALL_VERBOSE=1 sh install.sh
+#       PI_INSTALL_LOG=./pi-install.log sh install.sh
 
 PI_PACKAGE="@earendil-works/pi-coding-agent"
 PI_CMD="pi"
@@ -1071,12 +1077,58 @@ managed_path_bin_dir_is_free() {
 }
 
 install_pi_package() {
-  if [ -t 1 ] && [ "${TERM:-}" != "dumb" ]; then
+  if [ "${PI_INSTALL_VERBOSE:-0}" = 1 ] || [ -n "${PI_INSTALL_LOG:-}" ]; then
+    install_pi_package_logged
+  elif [ -t 1 ] && [ "${TERM:-}" != "dumb" ]; then
     install_pi_package_with_progress
   else
     printf 'Installing Pi...\n\n'
     run_pi_install error
   fi
+}
+
+# Absolute version of a possibly relative install log path.
+resolve_install_log_path() {
+  log_path=$1
+  while :; do
+    case "$log_path" in
+      ./*) log_path=${log_path#./} ;;
+      */./*) log_path="${log_path%%/./*}/${log_path#*/./}" ;;
+      *) break ;;
+    esac
+  done
+  case "$log_path" in
+    /*) printf '%s\n' "$log_path" ;;
+    *) printf '%s/%s\n' "$(pwd)" "$log_path" ;;
+  esac
+}
+
+# PI_INSTALL_VERBOSE=1 / PI_INSTALL_LOG=<path>: stream the complete npm log to
+# the terminal and keep it on disk. The default paths hide that detail behind a
+# spinner/summary and delete it when the install succeeds.
+install_pi_package_logged() {
+  install_log=$(resolve_install_log_path "${PI_INSTALL_LOG:-${TMPDIR:-/tmp}/pi-install.$$.log}")
+  install_status_file="${TMPDIR:-/tmp}/pi-install-status.$$"
+  rm -f "$install_status_file"
+  mkdir -p "$(dirname "$install_log")" 2>/dev/null || true
+
+  printf 'Installing Pi...\n'
+  printf 'Full npm log: %s\n\n' "$install_log"
+
+  { run_pi_install verbose 2>&1; printf '%s\n' "$?" >"$install_status_file"; } | tee "$install_log"
+
+  install_status=$(cat "$install_status_file" 2>/dev/null || printf '1')
+  rm -f "$install_status_file"
+  case "$install_status" in
+    ''|*[!0-9]*) install_status=1 ;;
+  esac
+
+  if [ "$install_status" -eq 0 ]; then
+    printf '\nFull install log saved to %s\n' "$install_log"
+  else
+    printf '\nInstallation failed; the full log is kept at %s\n' "$install_log" >&2
+  fi
+  return "$install_status"
 }
 
 run_pi_install() {
@@ -1517,7 +1569,8 @@ run_npm_uninstall_pi() {
 }
 
 install_pi_package_with_progress() {
-  log_file="${TMPDIR:-/tmp}/pi-installer-npm.$$"
+  log_file=$(resolve_install_log_path "${PI_INSTALL_LOG:-${TMPDIR:-/tmp}/pi-installer-npm.$$}")
+  mkdir -p "$(dirname "$log_file")" 2>/dev/null || true
   rm -f "$log_file"
   : >"$log_file"
 
@@ -1541,15 +1594,23 @@ install_pi_package_with_progress() {
   if [ "$status" -ne 0 ]; then
     printf '\033[31mInstallation failed.\033[0m\n\n'
     cat "$log_file"
-    rm -f "$log_file"
+    if [ -n "${PI_INSTALL_LOG:-}" ]; then
+      printf '\nfull npm log kept at %s\n' "$log_file" >&2
+    else
+      rm -f "$log_file"
+    fi
     return "$status"
   fi
 
-  rm -f "$log_file"
   if terminal_supports_unicode; then
     printf '  \033[32m✓\033[0m install complete\n'
   else
     printf '  \033[32mok\033[0m install complete\n'
+  fi
+  if [ -n "${PI_INSTALL_LOG:-}" ]; then
+    printf '  full npm log: %s\n' "$log_file"
+  else
+    rm -f "$log_file"
   fi
 }
 
